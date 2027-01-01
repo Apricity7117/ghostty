@@ -1,0 +1,94 @@
+name: Build and Release macOS app
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "*-Apricity"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          determinate: true
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+
+      - name: Select Xcode and check toolchain
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$XCODE_APP" ]; then
+            sudo xcode-select -s "$XCODE_APP"
+          fi
+          sw_vers
+          xcodebuild -version
+          nix --version
+
+      - name: Run shift-click selection tests
+        run: |
+          nix develop -c zig build test -Dtest-filter="shift click"
+
+      - name: Build GhosttyKit
+        run: |
+          nix develop -c zig build \
+            -Doptimize=ReleaseFast \
+            -Demit-macos-app=false
+
+      - name: Build Ghostty.app
+        working-directory: macos
+        run: |
+          xcodebuild -target Ghostty -configuration ReleaseLocal
+
+      - name: Verify and package
+        run: |
+          test -d macos/build/ReleaseLocal/Ghostty.app
+          test -x macos/build/ReleaseLocal/Ghostty.app/Contents/MacOS/ghostty
+          lipo -info macos/build/ReleaseLocal/Ghostty.app/Contents/MacOS/ghostty
+          SAFE_REF="${GITHUB_REF_NAME//\//-}"
+          ARCHIVE_NAME="Ghostty-${SAFE_REF}-macos.zip"
+          echo "ARCHIVE_NAME=${ARCHIVE_NAME}" >> "$GITHUB_ENV"
+          cd macos/build/ReleaseLocal
+          zip -9 -r --symlinks \
+            "../../../${ARCHIVE_NAME}" Ghostty.app
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Ghostty-macos
+          path: ${{ env.ARCHIVE_NAME }}
+          if-no-files-found: error
+
+      - name: Publish prerelease
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ARCHIVE_NAME}" --clobber
+          else
+            gh release create "$TAG" "${ARCHIVE_NAME}" \
+              --title "$TAG" \
+              --prerelease \
+              --notes "基于官方开发版 ${SHORT_SHA} 构建，包含 Shift 点击区间选择功能。产物为 ReleaseLocal 本地签名版本，首次运行如遇系统拦截请在系统设置中放行。"
+          fi
