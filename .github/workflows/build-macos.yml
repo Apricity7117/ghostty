@@ -45,13 +45,26 @@ jobs:
 
       - name: Run shift-click selection tests
         run: |
-          nix develop -c zig build test -Dtest-filter="shift click"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            nix develop -c zig build test \
+              -Dversion-string="${GITHUB_REF_NAME#v}" \
+              -Dtest-filter="shift click"
+          else
+            nix develop -c zig build test -Dtest-filter="shift click"
+          fi
 
       - name: Build GhosttyKit
         run: |
-          nix develop -c zig build \
-            -Doptimize=ReleaseFast \
-            -Demit-macos-app=false
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            nix develop -c zig build \
+              -Dversion-string="${GITHUB_REF_NAME#v}" \
+              -Doptimize=ReleaseFast \
+              -Demit-macos-app=false
+          else
+            nix develop -c zig build \
+              -Doptimize=ReleaseFast \
+              -Demit-macos-app=false
+          fi
 
       - name: Build Ghostty.app
         working-directory: macos
