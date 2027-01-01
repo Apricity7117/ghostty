@@ -44,6 +44,24 @@ jobs:
           xcrun --show-sdk-version
           nix --version
 
+      - name: Install Metal Toolchain
+        timeout-minutes: 10
+        run: |
+          for i in 1 2 3; do
+            if xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+              xcrun -sdk macosx metal --version
+              exit 0
+            fi
+            echo "Attempt ${i}: downloading Metal Toolchain..."
+            if xcodebuild -downloadComponent MetalToolchain; then
+              xcrun -sdk macosx metal --version
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Failed to install Metal Toolchain"
+          exit 1
+
       - name: Resolve version metadata
         run: |
           APP_BUILD="$(git rev-list --count HEAD)"
