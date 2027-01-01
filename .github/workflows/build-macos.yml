@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 120
 
     steps:
@@ -35,7 +35,7 @@ jobs:
 
       - name: Select Xcode and check toolchain
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          XCODE_APP=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$XCODE_APP" ]; then
             sudo xcode-select -s "$XCODE_APP"
           fi
