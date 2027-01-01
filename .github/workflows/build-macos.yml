@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 120
 
     steps:
@@ -35,19 +35,34 @@ jobs:
 
       - name: Select Xcode and check toolchain
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          XCODE_APP=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$XCODE_APP" ]; then
             sudo xcode-select -s "$XCODE_APP"
           fi
           sw_vers
           xcodebuild -version
+          xcrun --show-sdk-version
           nix --version
+
+      - name: Resolve version metadata
+        run: |
+          APP_BUILD="$(git rev-list --count HEAD)"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            APP_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            BASE_VERSION="$(sed -n 's/^[[:space:]]*\.version = "\(.*\)",/\1/p' build.zig.zon)"
+            SHORT_SHA="$(git rev-parse --short HEAD)"
+            APP_VERSION="${BASE_VERSION}-${SHORT_SHA}"
+          fi
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "APP_BUILD=${APP_BUILD}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=${APP_VERSION} APP_BUILD=${APP_BUILD}"
 
       - name: Run shift-click selection tests
         run: |
           if [ "${{ github.ref_type }}" = "tag" ]; then
             nix develop -c zig build test \
-              -Dversion-string="${GITHUB_REF_NAME#v}" \
+              -Dversion-string="${APP_VERSION}" \
               -Dtest-filter="shift click"
           else
             nix develop -c zig build test -Dtest-filter="shift click"
@@ -57,7 +72,7 @@ jobs:
         run: |
           if [ "${{ github.ref_type }}" = "tag" ]; then
             nix develop -c zig build \
-              -Dversion-string="${GITHUB_REF_NAME#v}" \
+              -Dversion-string="${APP_VERSION}" \
               -Doptimize=ReleaseFast \
               -Demit-macos-app=false
           else
@@ -69,13 +84,17 @@ jobs:
       - name: Build Ghostty.app
         working-directory: macos
         run: |
-          xcodebuild -target Ghostty -configuration ReleaseLocal
+          xcodebuild -target Ghostty -configuration ReleaseLocal \
+            MARKETING_VERSION="${APP_VERSION}" \
+            CURRENT_PROJECT_VERSION="${APP_BUILD}"
 
       - name: Verify and package
         run: |
           test -d macos/build/ReleaseLocal/Ghostty.app
           test -x macos/build/ReleaseLocal/Ghostty.app/Contents/MacOS/ghostty
           lipo -info macos/build/ReleaseLocal/Ghostty.app/Contents/MacOS/ghostty
+          vtool -show-build macos/build/ReleaseLocal/Ghostty.app/Contents/MacOS/ghostty
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" -c "Print :DTSDKName" macos/build/ReleaseLocal/Ghostty.app/Contents/Info.plist
           SAFE_REF="${GITHUB_REF_NAME//\//-}"
           ARCHIVE_NAME="Ghostty-${SAFE_REF}-macos.zip"
           echo "ARCHIVE_NAME=${ARCHIVE_NAME}" >> "$GITHUB_ENV"
